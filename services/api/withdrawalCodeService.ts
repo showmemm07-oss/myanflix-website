@@ -15,20 +15,8 @@ export interface WithdrawalCodeStatus {
   /** 0..5 — 0 while locked, 5 when there is no code. */
   triesLeft: number;
   maxTries: number;
-  /** false = the account has no phone, so "Forgot code?" can't text it. */
-  canResetBySms: boolean;
-}
-
-export interface WithdrawalCodeResetRequest {
-  sent: boolean;
-  resendAfterSeconds: number;
-  expiresInSeconds: number;
-}
-
-export interface WithdrawalCodeResetToken {
-  /** Single-use, 10 minutes — proof the SMS step was passed. Memory only. */
-  resetToken: string;
-  expiresInSeconds: number;
+  /** ISO time they asked staff for a new code; null when not waiting. */
+  supportAskedAt: string | null;
 }
 
 /** React Query key for GET /users/me/withdrawal-code. */
@@ -55,22 +43,11 @@ export const withdrawalCodeService = {
     return apiClient.put<WithdrawalCodeStatus>(BASE, { currentCode, newCode, confirm });
   },
 
-  /** "Forgot code?" — texts "MyanFlix: 482 913" to the account phone. */
-  requestReset(): Promise<WithdrawalCodeResetRequest> {
-    return apiClient.post<WithdrawalCodeResetRequest>(`${BASE}/reset/request`, {});
-  },
-
-  /** Checks (and spends) the SMS code; answers with the token reset/confirm needs. */
-  verifyReset(otpCode: string): Promise<WithdrawalCodeResetToken> {
-    return apiClient.post<WithdrawalCodeResetToken>(`${BASE}/reset/verify`, { otpCode });
-  },
-
-  /** Sets the new code and clears the lock. */
-  confirmReset(resetToken: string, newCode: string, confirm: string): Promise<WithdrawalCodeStatus> {
-    return apiClient.post<WithdrawalCodeStatus>(`${BASE}/reset/confirm`, {
-      resetToken,
-      newCode,
-      confirm,
-    });
+  /**
+   * "Forgot code?" — asks staff for a new code; they accept or reject.
+   * `contact` = how to reach the customer, may be empty.
+   */
+  askSupport(contact: string): Promise<WithdrawalCodeStatus> {
+    return apiClient.post<WithdrawalCodeStatus>(`${BASE}/ask-support`, { contact });
   },
 };

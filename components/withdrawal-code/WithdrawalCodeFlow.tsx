@@ -4,8 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
-import { AlertCircleIcon, CheckIcon, InfoIcon } from "@/components/system";
+import { AlertCircleIcon, CheckIcon, InfoIcon, fieldClass } from "@/components/system";
 import { Button } from "@/components/ui/button";
 import {
   MoneyDialogBody,
@@ -19,14 +18,13 @@ import {
   BigCheckIcon,
   EyeIcon,
   EyeOffIcon,
-  MessageIcon,
   RetryIcon,
   ShieldLockIcon,
   TimerIcon,
 } from "@/components/wallet/icons";
-import { useAuth } from "@/lib/context/auth-context";
 import { useLanguage } from "@/lib/context/language-context";
 import { useSection } from "@/lib/i18n/sections/define";
+import { shortDate } from "@/lib/i18n/sections/library";
 import { shellText } from "@/lib/i18n/sections/shell";
 import { walletText } from "@/lib/i18n/sections/wallet";
 import { cn } from "@/lib/utils";
@@ -35,10 +33,8 @@ import {
   WITHDRAWAL_CODE_LENGTH,
   WITHDRAWAL_CODE_LOCK_MINUTES,
   cleanCodeInput,
-  isResendCooldown,
   isTooEasyWithdrawalCode,
   lockEndFromIso,
-  maskPhone,
   minutesUntil,
   withdrawalCodeErrorOf,
   withdrawalCodeErrorText,
@@ -75,6 +71,7 @@ export type WithdrawalCodeFlowPurpose =
       onBack: () => void;
       /** The withdrawal was refused for a reason that is not the code (amount, balance, …). */
       onFailed: (err: unknown) => void;
+      onClose: () => void;
     }
   | {
       kind: "settings";
@@ -83,11 +80,12 @@ export type WithdrawalCodeFlowPurpose =
 
 /**
  * create → confirm: the first code. enter: the code for this withdrawal.
- * current → newCode → confirmNew: Change. sms → newCode → confirmNew: Forgot.
+ * current → newCode → confirmNew: Change. askSupport: "Forgot code?", which
+ * asks staff for a new code.
  */
-type Step = "create" | "confirm" | "enter" | "current" | "newCode" | "confirmNew" | "sms" | "done";
+type Step = "create" | "confirm" | "enter" | "current" | "newCode" | "confirmNew" | "askSupport" | "done";
 type Feedback = { tone: "error" | "info"; text: string } | null;
-type FocusTarget = "input" | "forgot";
+type FocusTarget = "input" | "forgot" | "intro";
 interface CodeLock {
   until: number;
   minutes: number;
@@ -95,7 +93,6 @@ interface CodeLock {
 
 // A LOCKED answer whose end this computer can't place (none sent, or already past on its clock).
 const LOCK_FALLBACK_MS = WITHDRAWAL_CODE_LOCK_MINUTES * 60_000;
-const RESEND_FALLBACK_SECONDS = 60;
 
 /** The server's lock on this computer's clock, never longer than 15 minutes. */
 function lockFromIso(iso: string | null | undefined, now: number): CodeLock | null {
@@ -145,11 +142,10 @@ export function WithdrawalCodeFlow({
    */
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const tc = t.withdrawalCode;
   const w = useSection(walletText);
   const shell = useSection(shellText);
-  const { user } = useAuth();
   const queryClient = useQueryClient();
   const isWithdraw = purpose.kind === "withdraw";
   /** Where "Forgot code?" was opened from, and where its Back returns. */
@@ -161,8 +157,6 @@ export function WithdrawalCodeFlow({
   const [first, setFirst] = useState("");
   // Change: the current code the server just accepted.
   const [oldCode, setOldCode] = useState("");
-  // newCode/confirmNew serve both Change and Forgot.
-  const [reason, setReason] = useState<"change" | "reset">("change");
   const [feedback, setFeedbackState] = useState<Feedback>(null);
   // Bumped whenever an error lands, so the boxes shake once per refusal.
   const [shakeKey, setShakeKey] = useState(0);
@@ -173,18 +167,17 @@ export function WithdrawalCodeFlow({
   const [lock, setLock] = useState<CodeLock | null>(() =>
     lockFromIso(status.lockedUntil, Date.now()),
   );
-  const [busy, setBusyState] = useState<null | "submit" | "sms" | "resend">(null);
-  const setBusy = (next: null | "submit" | "sms" | "resend") => {
+  const [busy, setBusyState] = useState(false);
+  const setBusy = (next: boolean) => {
     setBusyState(next);
-    onBusyChange?.(next !== null);
+    onBusyChange?.(next);
   };
-  const [sms, setSms] = useState("");
-  const [resetToken, setResetToken] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(0);
+  const [contact, setContact] = useState("");
+  const [supportAskedAt, setSupportAskedAt] = useState(status.supportAskedAt);
   const [visible, setVisible] = useState(false);
   // Read once: the flow only ever renders in the browser, inside an open dialog.
   const [maskText] = useState(canMaskTextField);
-  const [doneKind, setDoneKind] = useState<"created" | "changed" | "reset">("created");
+  const [doneKind, setDoneKind] = useState<"created" | "changed" | "asked">("created");
   const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; n: number }>(() => ({
     target: lock && status.hasCode ? "forgot" : "input",
     n: 0,
@@ -192,7 +185,7 @@ export function WithdrawalCodeFlow({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const forgotRef = useRef<HTMLButtonElement>(null);
-  const cooldownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const introRef = useRef<HTMLDivElement>(null);
   const uid = useId();
   const fieldId = `${uid}-code`;
   const messageId = `${uid}-message`;
@@ -201,10 +194,12 @@ export function WithdrawalCodeFlow({
   const doneBodyId = `${uid}-done-body`;
 
   // Focus follows the flow: every new step lands in its field, and a lock
-  // lands on "Forgot code?" (the field is off while locked).
+  // lands on "Forgot code?" (the field is off while locked). The page that
+  // asks staff lands on its text: a phone's keyboard would cover it, and its
+  // field is optional.
   useEffect(() => {
-    const target = focusRequest.target === "forgot" ? forgotRef.current : inputRef.current;
-    target?.focus();
+    const target = { input: inputRef, forgot: forgotRef, intro: introRef }[focusRequest.target];
+    target.current?.focus();
   }, [focusRequest]);
 
   // The lock reads "Try again in N minutes" — keep N honest, and lift the
@@ -218,12 +213,6 @@ export function WithdrawalCodeFlow({
     }, 10_000);
     return () => clearInterval(id);
   }, [lockUntil]);
-
-  useEffect(() => {
-    return () => {
-      if (cooldownTimer.current) clearInterval(cooldownTimer.current);
-    };
-  }, []);
 
   const requestFocus = (target: FocusTarget) =>
     setFocusRequest((prev) => ({ target, n: prev.n + 1 }));
@@ -242,24 +231,17 @@ export function WithdrawalCodeFlow({
   const forgetStatus = () =>
     queryClient.invalidateQueries({ queryKey: WITHDRAWAL_CODE_STATUS_KEY });
 
+  /** The account has no code: staff removed it, or the status was stale. */
+  const makeFirstCode = () => {
+    void forgetStatus();
+    setFirst("");
+    goTo("create", { tone: "info", text: tc.errors.notSet });
+  };
+
   const errorFeedback = (err: unknown): Feedback => ({
     tone: "error",
     text: withdrawalCodeErrorText(err, t, Date.now()),
   });
-
-  const startCooldown = (seconds: number) => {
-    setCooldown(seconds);
-    if (cooldownTimer.current) clearInterval(cooldownTimer.current);
-    cooldownTimer.current = setInterval(() => {
-      setCooldown((prev) => {
-        if (prev <= 1) {
-          if (cooldownTimer.current) clearInterval(cooldownTimer.current);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
 
   /**
    * A refusal of the code typed on `at` (enter or current) — wrong, locked,
@@ -289,17 +271,14 @@ export function WithdrawalCodeFlow({
         goTo(at, null, "forgot");
         return true;
       case E.NOT_SET:
-        // The account has no code after all (the status was stale): make one.
-        void forgetStatus();
-        setFirst("");
-        goTo("create", { tone: "info", text: tc.errors.notSet });
+        makeFirstCode();
         return true;
       default:
         return false;
     }
   };
 
-  /** Withdraw only: POST /withdrawals with `code`. `codeJustSaved` = create/reset just succeeded. */
+  /** Withdraw only: POST /withdrawals with `code`. `codeJustSaved` = the first code was saved a moment ago. */
   const runWithdrawal = async (code: string, codeJustSaved: boolean) => {
     if (purpose.kind !== "withdraw") return;
     try {
@@ -320,7 +299,7 @@ export function WithdrawalCodeFlow({
 
   /** confirm: save the first code — and, from Withdraw, send the withdrawal with it. */
   const saveFirstCode = async () => {
-    setBusy("submit");
+    setBusy(true);
     try {
       const next = await withdrawalCodeService.create(first, value);
       rememberStatus(next);
@@ -347,30 +326,29 @@ export function WithdrawalCodeFlow({
           setFeedback(errorFeedback(err));
       }
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
   /** current: is this the account's code? (Counts toward the lock.) */
   const verifyCurrent = async () => {
-    setBusy("submit");
+    setBusy(true);
     try {
       const next = await withdrawalCodeService.verify(value);
       rememberStatus(next);
       setOldCode(value);
-      setReason("change");
       setFirst("");
       goTo("newCode");
     } catch (err) {
       if (!showCodeRefusal(err, "current")) setFeedback(errorFeedback(err));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
   /** confirmNew after Change. */
   const saveChangedCode = async () => {
-    setBusy("submit");
+    setBusy(true);
     try {
       const next = await withdrawalCodeService.change(oldCode, first, value);
       rememberStatus(next);
@@ -395,137 +373,35 @@ export function WithdrawalCodeFlow({
           setFeedback(errorFeedback(err));
       }
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
-  /** confirmNew after Forgot code: set the new code — and, from Withdraw, send the withdrawal. */
-  const saveResetCode = async () => {
-    if (!resetToken) {
-      goTo("sms", { tone: "error", text: tc.errors.resetExpired });
-      return;
-    }
-    setBusy("submit");
-    try {
-      const next = await withdrawalCodeService.confirmReset(resetToken, first, value);
-      rememberStatus(next);
-      setResetToken(null);
-      setLock(null);
-      if (purpose.kind === "withdraw") {
-        toast.success(tc.doneResetTitle, { description: tc.doneResetBody });
-        await runWithdrawal(value, true);
-      } else {
-        setDoneKind("reset");
-        setStep("done");
-      }
-    } catch (err) {
-      switch (withdrawalCodeErrorOf(err)) {
-        case E.RESET_EXPIRED:
-        case E.RESET_SMS_INVALID:
-        case E.RESET_SMS_TOO_MANY:
-          // The SMS step's proof is gone — a new SMS code is needed.
-          setResetToken(null);
-          setFirst("");
-          setSms("");
-          goTo("sms", errorFeedback(err));
-          break;
-        case E.TOO_EASY:
-        case E.INVALID_FORMAT:
-          setFirst("");
-          goTo("newCode", errorFeedback(err));
-          break;
-        case E.NOT_SET:
-          void forgetStatus();
-          setFirst("");
-          goTo("create", { tone: "info", text: tc.errors.notSet });
-          break;
-        default:
-          setFeedback(errorFeedback(err));
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  /** "Forgot code?" — text a code to the account phone, then the SMS step. */
-  const startForgot = async () => {
+  /** "Forgot code?": ask staff for a new code. Once is enough; after that it says when. */
+  const startForgot = () => {
     if (busy) return;
-    // Still inside the resend wait: the code already sent is still good.
-    if (cooldown > 0) {
-      setSms("");
-      goTo("sms");
+    if (supportAskedAt) {
+      setDoneKind("asked");
+      setStep("done");
       return;
     }
-    setBusy("sms");
-    setFeedback(null);
-    try {
-      const res = await withdrawalCodeService.requestReset();
-      startCooldown(res.resendAfterSeconds || RESEND_FALLBACK_SECONDS);
-      setSms("");
-      setResetToken(null);
-      goTo("sms");
-    } catch (err) {
-      if (withdrawalCodeErrorOf(err) === E.NOT_SET) {
-        void forgetStatus();
-        setFirst("");
-        goTo("create", { tone: "info", text: tc.errors.notSet });
-      } else if (isResendCooldown(err)) {
-        // A code was sent less than a minute ago — it still works.
-        setSms("");
-        goTo("sms", { tone: "info", text: tc.recentCodeSent });
-      } else {
-        setFeedback(errorFeedback(err));
-        requestFocus(lock ? "forgot" : "input");
-      }
-    } finally {
-      setBusy(null);
-    }
+    goTo("askSupport", null, "intro");
   };
 
-  const resendSms = async () => {
-    if (busy || cooldown > 0) return;
-    setBusy("resend");
-    setFeedback(null);
+  /** askSupport: put the request on the staff's list. */
+  const askSupport = async () => {
+    setBusy(true);
     try {
-      const res = await withdrawalCodeService.requestReset();
-      startCooldown(res.resendAfterSeconds || RESEND_FALLBACK_SECONDS);
-      setSms("");
-      setFeedback({ tone: "info", text: tc.newCodeSent });
-      requestFocus("input");
+      const next = await withdrawalCodeService.askSupport(contact);
+      rememberStatus(next);
+      setSupportAskedAt(next.supportAskedAt);
+      setDoneKind("asked");
+      setStep("done");
     } catch (err) {
-      setFeedback(errorFeedback(err));
+      if (withdrawalCodeErrorOf(err) === E.NOT_SET) makeFirstCode();
+      else setFeedback(errorFeedback(err));
     } finally {
-      setBusy(null);
-    }
-  };
-
-  /** sms: check the texted code; the server answers with the token the last step needs. */
-  const verifySms = async () => {
-    setBusy("submit");
-    try {
-      const res = await withdrawalCodeService.verifyReset(sms);
-      setResetToken(res.resetToken);
-      setReason("reset");
-      setFirst("");
-      goTo("newCode");
-    } catch (err) {
-      switch (withdrawalCodeErrorOf(err)) {
-        case E.RESET_SMS_INVALID:
-        case E.RESET_SMS_TOO_MANY:
-          setSms("");
-          setFeedback(errorFeedback(err));
-          requestFocus("input");
-          break;
-        case E.NOT_SET:
-          void forgetStatus();
-          setFirst("");
-          goTo("create", { tone: "info", text: tc.errors.notSet });
-          break;
-        default:
-          setFeedback(errorFeedback(err));
-      }
-    } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -539,19 +415,14 @@ export function WithdrawalCodeFlow({
   const liveError =
     isPickStep && full && isTooEasyWithdrawalCode(value)
       ? tc.errors.tooEasy
-      : step === "newCode" && reason === "change" && full && value === oldCode
+      : step === "newCode" && full && value === oldCode
         ? tc.errors.same
         : mismatch
           ? tc.errors.mismatch
           : null;
 
   const canSubmit =
-    busy === null &&
-    (step === "sms"
-      ? sms.length === WITHDRAWAL_CODE_LENGTH
-      : isCodeStep
-        ? full && !locked
-        : full && liveError === null);
+    !busy && (step === "askSupport" || (isCodeStep ? full && !locked : full && liveError === null));
 
   const onPrimary = () => {
     if (!canSubmit) return;
@@ -568,17 +439,17 @@ export function WithdrawalCodeFlow({
         void saveFirstCode();
         return;
       case "confirmNew":
-        void (reason === "change" ? saveChangedCode() : saveResetCode());
+        void saveChangedCode();
         return;
       case "enter":
-        setBusy("submit");
-        void runWithdrawal(value, false).finally(() => setBusy(null));
+        setBusy(true);
+        void runWithdrawal(value, false).finally(() => setBusy(false));
         return;
       case "current":
         void verifyCurrent();
         return;
-      case "sms":
-        void verifySms();
+      case "askSupport":
+        void askSupport();
         return;
     }
   };
@@ -602,21 +473,15 @@ export function WithdrawalCodeFlow({
         goTo("create");
         return;
       case "newCode":
-        if (reason === "change") {
-          setOldCode("");
-          goTo("current");
-        } else {
-          // Leaving the reset: its one-time proof is dropped with it.
-          setResetToken(null);
-          goTo(codeStep);
-        }
+        setOldCode("");
+        goTo("current");
         return;
       case "confirmNew":
         setFirst("");
         goTo("newCode");
         return;
-      case "sms":
-        goTo(codeStep);
+      case "askSupport":
+        goTo(codeStep, null, lock ? "forgot" : "input");
         return;
     }
   };
@@ -626,22 +491,19 @@ export function WithdrawalCodeFlow({
     goTo(step === "confirm" ? "create" : "newCode");
   };
 
-  const busyHere = busy !== null;
-  const inForgot = step === "sms" || (reason === "reset" && (step === "newCode" || step === "confirmNew"));
-
-  // ── Done (Settings only) ───────────────────────────────────────────────
+  // ── Done (Settings; "asked" in Withdraw too) ───────────────────────────
   if (step === "done") {
     const done =
       doneKind === "created"
         ? { title: tc.doneCreatedTitle, body: tc.doneCreatedBody }
         : doneKind === "changed"
           ? { title: tc.doneChangedTitle, body: tc.doneChangedBody }
-          : { title: tc.doneResetTitle, body: tc.doneResetBody };
+          : { title: tc.askedTitle, body: tc.askedBody(shortDate(supportAskedAt ?? "", language, "long")) };
     return (
       <>
         <SettingsHeader
-          kicker={doneKind === "reset" ? tc.forgotKicker : tc.kicker}
-          rail={doneKind === "created" ? [2, 2] : [3, 3]}
+          kicker={doneKind === "asked" ? tc.forgotKicker : tc.kicker}
+          rail={doneKind === "asked" ? null : doneKind === "created" ? [2, 2] : [3, 3]}
         />
         <MoneyDialogBody className="items-center pt-7 text-center">
           <span
@@ -671,7 +533,7 @@ export function WithdrawalCodeFlow({
             variant="commit"
             size="cta"
             className="px-7"
-            onClick={purpose.kind === "settings" ? purpose.onClose : undefined}
+            onClick={purpose.onClose}
             aria-describedby={`${doneTitleId} ${doneBodyId}`}
             autoFocus
           >
@@ -683,7 +545,6 @@ export function WithdrawalCodeFlow({
   }
 
   // ── Copy for the step ──────────────────────────────────────────────────
-  const phone = maskPhone(user?.phone);
   const sendTo =
     purpose.kind === "withdraw" ? tc.sendTo(purpose.amountLabel, purpose.destinationLabel) : "";
   const copy: { title: string; body: string; label: string; progress: [number, number] | null } =
@@ -696,25 +557,15 @@ export function WithdrawalCodeFlow({
           : step === "current"
             ? { title: tc.currentTitle, body: tc.currentBody, label: tc.currentLabel, progress: [1, 3] }
             : step === "newCode"
-              ? {
-                  title: tc.newTitle,
-                  body: reason === "reset" ? tc.newBodyReset : tc.createBody,
-                  label: tc.newLabel,
-                  progress: [2, 3],
-                }
+              ? { title: tc.newTitle, body: tc.createBody, label: tc.newLabel, progress: [2, 3] }
               : step === "confirmNew"
                 ? { title: tc.confirmTitle, body: tc.confirmBody, label: tc.confirmLabel, progress: [3, 3] }
-                : {
-                    title: tc.smsTitle,
-                    body: phone ? tc.smsBody(phone) : tc.smsBodyNoPhone,
-                    label: tc.smsLabel,
-                    progress: [1, 3],
-                  };
+                : { title: tc.askTitle, body: tc.askBody, label: tc.contactLabel, progress: null };
   const progress = copy.progress;
 
   const primaryLabel =
-    step === "sms"
-      ? tc.verify
+    step === "askSupport"
+      ? tc.sendRequest
       : step === "confirm" || step === "confirmNew" || step === "enter"
         ? isWithdraw
           ? w.submitWithdrawal
@@ -741,30 +592,27 @@ export function WithdrawalCodeFlow({
   const LineIcon =
     line?.tone === "error" ? AlertCircleIcon : line?.tone === "ok" ? CheckIcon : line?.tone === "info" ? InfoIcon : null;
 
-  const secret = step !== "sms";
-  const fieldValue = step === "sms" ? sms : value;
-
   // The Withdraw dialog's grey step line under "Withdraw funds".
   const withdrawStepLine =
     step === "create" || step === "confirm"
       ? w.withdrawStepCreate
-      : inForgot
-        ? w.withdrawStepReset
+      : step === "askSupport"
+        ? w.withdrawStepForgot
         : w.withdrawStepCode;
 
   return (
     <>
       {purpose.kind === "withdraw" ? (
         <>
-          <MoneyDialogHeader title={w.withdrawFunds} subtitle={withdrawStepLine} closeDisabled={busyHere} />
+          <MoneyDialogHeader title={w.withdrawFunds} subtitle={withdrawStepLine} closeDisabled={busy} />
           <MoneyStepBars total={2} current={2} />
         </>
       ) : (
         <SettingsHeader
-          kicker={inForgot ? tc.forgotKicker : tc.kicker}
+          kicker={step === "askSupport" ? tc.forgotKicker : tc.kicker}
           stepLabel={progress ? tc.stepOf(progress[0], progress[1]) : undefined}
           rail={progress}
-          closeDisabled={busyHere}
+          closeDisabled={busy}
         />
       )}
 
@@ -783,9 +631,9 @@ export function WithdrawalCodeFlow({
               <button
                 type="button"
                 onClick={() => {
-                  if (!busyHere) purpose.onBack();
+                  if (!busy) purpose.onBack();
                 }}
-                disabled={busyHere}
+                disabled={busy}
                 aria-label={w.editAmountOrAccount}
                 className="mq-link h-10 shrink-0 rounded-md px-1.5 text-[15px] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link disabled:opacity-40"
               >
@@ -794,7 +642,7 @@ export function WithdrawalCodeFlow({
             </div>
           )}
 
-          <div className="flex flex-col items-center text-center">
+          <div ref={introRef} tabIndex={-1} className="flex flex-col items-center text-center outline-none">
             <span
               aria-hidden
               className={cn(
@@ -828,92 +676,108 @@ export function WithdrawalCodeFlow({
                 </DialogPrimitive.Description>
               ))}
 
-            <label htmlFor={fieldId} className="sr-only">
-              {copy.label}
-            </label>
-            <div
-              className={cn(
-                "group relative mt-[22px] w-full max-w-[420px] rounded-[14px] outline-offset-4",
-                full && "has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-link",
-              )}
-            >
-              <div
-                key={shakeKey}
-                aria-hidden
-                className={cn(
-                  "grid grid-cols-6 gap-2.5 max-desk:gap-1.5",
-                  shakeKey > 0 && lineIsError && styles.shake,
-                )}
-              >
-                {Array.from({ length: WITHDRAWAL_CODE_LENGTH }, (_, i) => {
-                  const filled = i < fieldValue.length;
-                  const now = !locked && i === fieldValue.length;
-                  return (
-                    <span
-                      key={i}
-                      className={cn(
-                        "flex items-center justify-center rounded-[12px] bg-raised text-[28px] leading-[34px] font-extrabold text-fg nums",
-                        isWithdraw ? "h-[68px] max-desk:h-14" : "h-14",
-                        now
-                          ? "ring-2 ring-crimson/55 ring-inset group-focus-within:ring-crimson"
-                          : lineIsError && "ring-[1.5px] ring-danger/70 ring-inset",
-                        locked && "opacity-40",
-                      )}
-                    >
-                      {filled &&
-                        (secret && !visible ? (
-                          <span className="size-3.5 rounded-full bg-fg" />
-                        ) : (
-                          fieldValue.charAt(i)
-                        ))}
-                      {now && (
-                        <span
-                          className={cn(
-                            "hidden h-7 w-0.5 rounded-[1px] bg-link group-focus-within:block",
-                            styles.caret,
-                          )}
-                        />
-                      )}
-                    </span>
-                  );
-                })}
+            {step === "askSupport" ? (
+              <div className="mt-[22px] w-full max-w-[420px] text-left">
+                <label htmlFor={fieldId} className="block text-[13px] leading-[18px] font-bold text-fg-muted">
+                  {copy.label}
+                </label>
+                <input
+                  id={fieldId}
+                  type="text"
+                  autoComplete="off"
+                  maxLength={100}
+                  placeholder={tc.contactPlaceholder}
+                  value={contact}
+                  onChange={(event) => setContact(event.target.value)}
+                  readOnly={busy}
+                  aria-describedby={messageId}
+                  className={cn(fieldClass(), "mt-2")}
+                />
               </div>
-              <input
-                ref={inputRef}
-                id={fieldId}
-                // A secret, not a password: a masked text field where the
-                // browser can mask one (see canMaskTextField), and the
-                // "ignore" data attributes for the password-manager add-ons.
-                // The field itself is invisible over the six boxes.
-                type={secret && !visible && !maskText ? "password" : "text"}
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete={secret ? "off" : "one-time-code"}
-                spellCheck={false}
-                // Room for a pasted "MyanFlix: 482 913"; only the 6 digits are kept.
-                maxLength={32}
-                value={fieldValue}
-                onChange={(event) => {
-                  const next = cleanCodeInput(event.target.value);
-                  if (step === "sms") setSms(next);
-                  else setValue(next);
-                  setFeedback(null);
-                }}
-                readOnly={busyHere}
-                disabled={locked}
-                aria-invalid={lineIsError || undefined}
-                // Landing in the field on a new step reads the step's ask too.
-                aria-describedby={copy.body ? `${bodyId} ${messageId}` : messageId}
-                className={cn(
-                  "absolute inset-0 size-full cursor-text rounded-[12px] border-0 bg-transparent p-0 text-[16px] text-transparent caret-transparent opacity-0 outline-none disabled:cursor-not-allowed",
-                  secret && !visible && maskText && "[-webkit-text-security:disc]",
-                )}
-                data-1p-ignore
-                data-lpignore="true"
-                data-bwignore="true"
-                data-form-type="other"
-              />
-            </div>
+            ) : (
+              <>
+                <label htmlFor={fieldId} className="sr-only">
+                  {copy.label}
+                </label>
+                <div
+                  className={cn(
+                    "group relative mt-[22px] w-full max-w-[420px] rounded-[14px] outline-offset-4",
+                    full && "has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-link",
+                  )}
+                >
+                  <div
+                    key={shakeKey}
+                    aria-hidden
+                    className={cn(
+                      "grid grid-cols-6 gap-2.5 max-desk:gap-1.5",
+                      shakeKey > 0 && lineIsError && styles.shake,
+                    )}
+                  >
+                    {Array.from({ length: WITHDRAWAL_CODE_LENGTH }, (_, i) => {
+                      const filled = i < value.length;
+                      const now = !locked && i === value.length;
+                      return (
+                        <span
+                          key={i}
+                          className={cn(
+                            "flex items-center justify-center rounded-[12px] bg-raised text-[28px] leading-[34px] font-extrabold text-fg nums",
+                            isWithdraw ? "h-[68px] max-desk:h-14" : "h-14",
+                            now
+                              ? "ring-2 ring-crimson/55 ring-inset group-focus-within:ring-crimson"
+                              : lineIsError && "ring-[1.5px] ring-danger/70 ring-inset",
+                            locked && "opacity-40",
+                          )}
+                        >
+                          {filled &&
+                            (visible ? value.charAt(i) : <span className="size-3.5 rounded-full bg-fg" />)}
+                          {now && (
+                            <span
+                              className={cn(
+                                "hidden h-7 w-0.5 rounded-[1px] bg-link group-focus-within:block",
+                                styles.caret,
+                              )}
+                            />
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <input
+                    ref={inputRef}
+                    id={fieldId}
+                    // A secret, not a password: a masked text field where the
+                    // browser can mask one (see canMaskTextField), and the
+                    // "ignore" data attributes for the password-manager add-ons.
+                    // The field itself is invisible over the six boxes.
+                    type={!visible && !maskText ? "password" : "text"}
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
+                    spellCheck={false}
+                    // Room for a pasted "482 913"; only the 6 digits are kept.
+                    maxLength={32}
+                    value={value}
+                    onChange={(event) => {
+                      setValue(cleanCodeInput(event.target.value));
+                      setFeedback(null);
+                    }}
+                    readOnly={busy}
+                    disabled={locked}
+                    aria-invalid={lineIsError || undefined}
+                    // Landing in the field on a new step reads the step's ask too.
+                    aria-describedby={copy.body ? `${bodyId} ${messageId}` : messageId}
+                    className={cn(
+                      "absolute inset-0 size-full cursor-text rounded-[12px] border-0 bg-transparent p-0 text-[16px] text-transparent caret-transparent opacity-0 outline-none disabled:cursor-not-allowed",
+                      !visible && maskText && "[-webkit-text-security:disc]",
+                    )}
+                    data-1p-ignore
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                  />
+                </div>
+              </>
+            )}
 
             <div id={messageId} aria-live="polite" className="mt-3.5 min-h-5">
               {line && (
@@ -933,7 +797,7 @@ export function WithdrawalCodeFlow({
             </div>
 
             <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
-              {secret && (
+              {step !== "askSupport" && (
                 <button
                   type="button"
                   onClick={() => setVisible((v) => !v)}
@@ -950,11 +814,10 @@ export function WithdrawalCodeFlow({
                 <button
                   ref={forgotRef}
                   type="button"
-                  onClick={() => void startForgot()}
-                  disabled={busyHere}
-                  className="mq-link inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-[15px] font-extrabold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={startForgot}
+                  disabled={busy}
+                  className="mq-link inline-flex h-10 items-center rounded-md px-3 text-[15px] font-extrabold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {busy === "sms" && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
                   {tc.forgotCode}
                 </button>
               )}
@@ -962,37 +825,19 @@ export function WithdrawalCodeFlow({
                 <button
                   type="button"
                   onClick={startOver}
-                  disabled={busyHere}
+                  disabled={busy}
                   className="mq-link inline-flex h-10 items-center gap-2 rounded-md px-3 text-[15px] font-extrabold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link disabled:opacity-60"
                 >
                   <RetryIcon size={18} />
                   {tc.startOver}
                 </button>
               )}
-              {step === "sms" && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="toolbar"
-                  onClick={() => void resendSms()}
-                  disabled={cooldown > 0 || busyHere}
-                  focusableWhenDisabled
-                  className="font-bold text-fg-muted nums hover:text-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                >
-                  {busy === "resend" ? (
-                    <Loader2 aria-hidden className="size-4 animate-spin" />
-                  ) : (
-                    <MessageIcon size={18} />
-                  )}
-                  {busy === "resend" ? tc.sending : cooldown > 0 ? tc.sendNewCodeIn(cooldown) : tc.sendNewCode}
-                </Button>
-              )}
             </div>
           </div>
         </MoneyDialogBody>
 
         <MoneyDialogFooter>
-          <Button type="button" variant="tonal" size="cta" className="px-5" onClick={goBack} disabled={busyHere}>
+          <Button type="button" variant="tonal" size="cta" className="px-5" onClick={goBack} disabled={busy}>
             {backLabel === t.common.back && <ArrowBackIcon size={18} />}
             {backLabel}
           </Button>
@@ -1001,7 +846,7 @@ export function WithdrawalCodeFlow({
             variant="commit"
             size="cta"
             disabled={!canSubmit}
-            busy={busy === "submit"}
+            busy={busy}
             busyLabel={isWithdraw ? w.sendingRequest : shell.working}
             className="min-w-[168px] nums"
           >

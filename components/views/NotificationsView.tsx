@@ -2,7 +2,16 @@
 
 import { useState, type ComponentType } from "react";
 import Link from "next/link";
-import { CheckCheck, ChevronLeft, CircleArrowUp, CircleCheck, CircleX, Megaphone, Tag as TagGlyph } from "lucide-react";
+import {
+  CheckCheck,
+  ChevronLeft,
+  CircleArrowUp,
+  CircleCheck,
+  CircleX,
+  KeyRound,
+  Megaphone,
+  Tag as TagGlyph,
+} from "lucide-react";
 
 import { EmptyState } from "@/components/empty/EmptyState";
 import { ErrorState } from "@/components/empty/ErrorState";
@@ -35,6 +44,8 @@ const TYPE_STYLE: Record<NotificationType, { Icon: IconType; tone: string }> = {
   WITHDRAWAL_APPROVED: { Icon: CircleArrowUp, tone: "bg-money/14 text-money" },
   WITHDRAWAL_REJECTED: { Icon: CircleX, tone: "bg-danger/14 text-danger" },
   BALANCE_ADJUSTED: { Icon: WalletIcon, tone: "bg-pending/14 text-pending" },
+  WITHDRAWAL_CODE_RESET: { Icon: KeyRound, tone: "bg-info/14 text-info" },
+  WITHDRAWAL_CODE_REQUEST_CLOSED: { Icon: CircleX, tone: "bg-danger/14 text-danger" },
 };
 
 function NotificationRow({ notification, onClick }: { notification: AppNotification; onClick: () => void }) {

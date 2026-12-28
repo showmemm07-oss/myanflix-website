@@ -122,6 +122,7 @@ export function WithdrawDialog(props: WithdrawDialogProps) {
             submit: props.onSubmitWithdrawalCode,
             onBack: props.onWithdrawCodeBack,
             onFailed: props.onWithdrawCodeFailed,
+            onClose: () => props.onWithdrawOpenChange(false),
           }}
         />
       ) : props.withdrawPhase === "done" && props.withdrawResult ? (

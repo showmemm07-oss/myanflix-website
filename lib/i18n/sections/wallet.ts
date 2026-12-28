@@ -89,7 +89,7 @@ export const walletText = defineSection({
     withdrawStep1: "Step 1 of 2 · Amount and account",
     withdrawStepCode: "Step 2 of 2 · Confirm with your code",
     withdrawStepCreate: "Step 2 of 2 · Create your withdrawal code",
-    withdrawStepReset: "Step 2 of 2 · Reset your withdrawal code",
+    withdrawStepForgot: "Step 2 of 2 · Forgot your withdrawal code",
     withdrawSummaryTo: (amount: string, destination: string) =>
       `You are requesting to withdraw ${amount} to ${destination}.`,
     withdrawing: "Withdrawing",
@@ -225,7 +225,7 @@ export const walletText = defineSection({
     withdrawStep1: "အဆင့် 1 / 2 · ပမာဏနှင့် အကောင့်",
     withdrawStepCode: "အဆင့် 2 / 2 · သင့်ကုဒ်ဖြင့် အတည်ပြုပါ",
     withdrawStepCreate: "အဆင့် 2 / 2 · ငွေထုတ်ကုဒ် ဖန်တီးပါ",
-    withdrawStepReset: "အဆင့် 2 / 2 · ငွေထုတ်ကုဒ် ပြန်သတ်မှတ်ပါ",
+    withdrawStepForgot: "အဆင့် 2 / 2 · ငွေထုတ်ကုဒ် မေ့နေခြင်း",
     withdrawSummaryTo: (amount: string, destination: string) =>
       `${amount} ကို ${destination} သို့ ထုတ်ယူရန် တောင်းဆိုနေပါသည်။`,
     withdrawing: "ထုတ်ယူမည့်ငွေ",

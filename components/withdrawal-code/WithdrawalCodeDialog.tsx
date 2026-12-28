@@ -7,8 +7,8 @@ import type { WithdrawalCodeStatus } from "@/services/api/withdrawalCodeService"
 
 /**
  * Settings › Withdrawal code: "Create code" when the account has none,
- * otherwise "Change code" (current → new → confirm), with "Forgot code?"
- * (SMS → new → confirm) on the current-code step. No withdrawal here — it
+ * otherwise "Change code" (current → new → confirm), with "Forgot code?" on
+ * the current-code step to ask staff for a new one. No withdrawal here — it
  * ends on a "done" note.
  *
  * Marquee (Settings.dc.html): the 480px money-dialog frame — kicker, "Step
@@ -30,7 +30,7 @@ export function WithdrawalCodeDialog({
 }) {
   const [busy, setBusy] = useState(false);
   // Never yank the dialog out from under a request: its answer (a wrong
-  // code, a lock, an expired SMS step) would land in a closed dialog.
+  // code, a lock) would land in a closed dialog.
   const handleOpenChange = (next: boolean) => {
     if (!next && busy) return;
     onOpenChange(next);

@@ -59,7 +59,6 @@ export const CopyIcon = make(
 );
 export const RetryIcon = make("M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4");
 export const BankIcon = make("M3.5 9.5L12 4l8.5 5.5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3.5 20h17");
-export const MessageIcon = make("M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5zM8 10h8M8 13h5");
 export const ArrowBackIcon = make("M15 6l-6 6 6 6", 2);
 export const BigCheckIcon = make("M5 12.5l4.5 4.5L19 7.5", 2);
 

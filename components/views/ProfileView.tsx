@@ -170,7 +170,8 @@ export function ProfileView({ user, onLogout }: { user: AppUser; onLogout: () =>
           <ProfileRow href="/about" label={about.title} icon={Info} />
         </ProfileGroup>
         <ProfileGroup title={shell.account}>
-          <ProfileRow id="s-password" label={t.profile.passwordSection} icon={LockKeyhole} onClick={() => setPanel("password")} />
+          {/* No phone number means a Google account, which has no password to change. */}
+          {user.phone && <ProfileRow id="s-password" label={t.profile.passwordSection} icon={LockKeyhole} onClick={() => setPanel("password")} />}
           <ProfileRow id="s-code" label={t.withdrawalCode.settingsSection} icon={KeyRound} disabled={codeBusy} onClick={() => void openCode()} />
           <ProfileRow id="s-delete" label={t.settings.deleteAccount} icon={Trash2} danger onClick={() => { setDeleteError(null); setPanel("delete"); }} />
         </ProfileGroup>

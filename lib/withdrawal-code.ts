@@ -23,10 +23,6 @@ export const WITHDRAWAL_CODE_ERRORS = {
   TOO_EASY: "WITHDRAWAL_CODE_TOO_EASY",
   MISMATCH: "WITHDRAWAL_CODE_MISMATCH",
   SAME: "WITHDRAWAL_CODE_SAME",
-  RESET_NO_PHONE: "WITHDRAWAL_CODE_RESET_NO_PHONE",
-  RESET_SMS_INVALID: "WITHDRAWAL_CODE_RESET_SMS_INVALID",
-  RESET_SMS_TOO_MANY: "WITHDRAWAL_CODE_RESET_SMS_TOO_MANY",
-  RESET_EXPIRED: "WITHDRAWAL_CODE_RESET_EXPIRED",
 } as const;
 
 export type WithdrawalCodeErrorCode =
@@ -46,7 +42,7 @@ const MYANMAR_ZERO = 0x1040;
 /**
  * What a code field keeps of whatever was typed or pasted: Myanmar digits
  * ၀-၉ turned into 0-9, everything else that is not a digit dropped (a pasted
- * "MyanFlix: 482 913" becomes "482913"), at most 6 digits.
+ * "482 913" becomes "482913"), at most 6 digits.
  */
 export function cleanCodeInput(raw: string): string {
   return raw
@@ -106,30 +102,9 @@ export function formatLockTime(ms: number, language: Language): string {
 }
 
 /**
- * The account phone as the design shows it — "09 •••• ••• 471": the local
- * 09 prefix and the last three digits, the rest hidden. The server keeps
- * phones as +959…; null when there is no usable number.
- */
-export function maskPhone(phone: string | null | undefined): string | null {
-  if (!phone) return null;
-  const digits = phone.replace(/\D/g, "");
-  const local = digits.startsWith("95") ? `0${digits.slice(2)}` : digits;
-  if (local.length < 7) return null;
-  return `${local.slice(0, 2)} •••• ••• ${local.slice(-3)}`;
-}
-
-/** The 409 the OTP service answers inside its 60 s resend wait — the code already sent still works. */
-const RESEND_COOLDOWN_MESSAGE = "Please wait before requesting another code";
-
-export function isResendCooldown(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 409 && err.message === RESEND_COOLDOWN_MESSAGE;
-}
-
-/**
  * One sentence, in the reader's language, for any failed withdrawal-code
- * call. Coded refusals are chosen by `code`; the SMS/OTP refusals the reset
- * request shares with sign-in (resend wait, hourly cap, SMS down), the rate
- * limit and "no connection" fall through to the sign-in flow's own mapping.
+ * call. Coded refusals are chosen by `code`; the rate limit and "no
+ * connection" fall through to the sign-in flow's own mapping.
  */
 export function withdrawalCodeErrorText(err: unknown, t: TranslationShape, now: number): string {
   const e = t.withdrawalCode.errors;
@@ -154,14 +129,6 @@ export function withdrawalCodeErrorText(err: unknown, t: TranslationShape, now: 
       return e.mismatch;
     case WITHDRAWAL_CODE_ERRORS.SAME:
       return e.same;
-    case WITHDRAWAL_CODE_ERRORS.RESET_NO_PHONE:
-      return e.noPhone;
-    case WITHDRAWAL_CODE_ERRORS.RESET_SMS_INVALID:
-      return e.smsInvalid;
-    case WITHDRAWAL_CODE_ERRORS.RESET_SMS_TOO_MANY:
-      return e.smsTooMany;
-    case WITHDRAWAL_CODE_ERRORS.RESET_EXPIRED:
-      return e.resetExpired;
     default:
       return authErrorMessage(err, t);
   }
