@@ -9,6 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BookCard } from "@/components/cards";
 import { CommentsSection } from "@/components/comments/CommentsSection";
+import { LoadFailed } from "@/components/empty/ErrorState";
 import { featuredTitleClass, heroMetaClass, heroSynopsisClass, phoneHeroTitleClass } from "@/components/media/hero-styles";
 import { ShareDialog } from "@/components/modals/ShareDialog";
 import { Artwork, CheckIcon, ChevronRightIcon, HeroMeta, HeroTitle, PlayIcon, Row, ShareIcon } from "@/components/system";
@@ -38,6 +39,7 @@ import { DetailHero, HeroProgress, HeroSynopsisToggle } from "../../movie/_detai
 import {
   DetailColumns,
   DetailsPanel,
+  TitleLoadFailed,
   TitleNotFound,
   TitleSkeleton,
   type DetailFact,
@@ -74,7 +76,7 @@ export default function BookDetailPage({ params }: { params: Promise<{ id: strin
   const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
   const isAuthed = Boolean(user);
 
-  const { data: book, isLoading } = useBook(id);
+  const { data: book, isLoading, refetch } = useBook(id);
 
   const [chosenEditionId, setChosenEditionId] = useState<string | null>(null);
   const [ascending, setAscending] = useState(true);
@@ -100,7 +102,11 @@ export default function BookDetailPage({ params }: { params: Promise<{ id: strin
   // The chapter is the unit of content for BOTH types now: a written chapter
   // holds its text, a scanned one holds its own release of pages. So there is
   // one list, and the pages themselves belong to the reader.
-  const { data: chapters, isLoading: loadingChapters } = useBookChapters(id, editionId);
+  const {
+    data: chapters,
+    isLoading: loadingChapters,
+    refetch: refetchChapters,
+  } = useBookChapters(id, editionId);
   const { data: progress } = useReadingProgress(id, editionId, isAuthed);
   // The numbered tree — parts, chapters, sections. The flat list above is
   // the fallback while it loads (or fails), so the page never goes blank.
@@ -176,6 +182,12 @@ export default function BookDetailPage({ params }: { params: Promise<{ id: strin
     );
   }
 
+  // No answer (busy, no connection) is not "removed": only null says that.
+  if (book === undefined) {
+    return (
+      <TitleLoadFailed onRetry={() => void refetch()} backHref={BOOKS_HREF} backLabel={t.book.backToLibrary} />
+    );
+  }
   if (!book || !edition) {
     return (
       <TitleNotFound
@@ -426,6 +438,8 @@ export default function BookDetailPage({ params }: { params: Promise<{ id: strin
                     </li>
                   ))}
                 </ul>
+              ) : !chapters ? (
+                <LoadFailed onRetry={() => void refetchChapters()} framed />
               ) : orderedChapters.length === 0 ? (
                 <p className="rounded-[16px] bg-surface px-6 py-8 text-center text-[15px] text-fg-muted">{t.book.noChapters}</p>
               ) : groups ? (

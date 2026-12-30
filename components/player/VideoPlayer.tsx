@@ -44,6 +44,7 @@ import {
 } from "@/components/player/player-icons";
 import styles from "@/components/player/player.module.css";
 import { movieToBrowseItem } from "@/components/browse/browse-item";
+import { LoadFailed } from "@/components/empty/ErrorState";
 import { PageLoader } from "@/components/loading/Spinner";
 import { SubscribeDialog } from "@/components/dialogs/SubscribeDialog";
 import { ShareDialog } from "@/components/modals/ShareDialog";
@@ -292,7 +293,7 @@ export function VideoPlayer({ movieId, local, onBack }: {
   const searchParams = useSearchParams();
   const { t, language } = useLanguage();
   const p = useSection(playText);
-  const { data: onlineMovie, isLoading } = useMovie(local ? "" : movieId);
+  const { data: onlineMovie, isLoading, refetch: refetchMovie } = useMovie(local ? "" : movieId);
   const movie = local?.item.movie ?? onlineMovie;
   /**
    * The stage is on the page. Until the movie's details are in, a loader stands
@@ -307,7 +308,11 @@ export function VideoPlayer({ movieId, local, onBack }: {
 
   // Episodes inherit access from their parent series' own accessType —
   // per-episode access never exists.
-  const { data: parentSeries } = useQuery({
+  const {
+    data: parentSeries,
+    isLoading: isSeriesLoading,
+    refetch: refetchSeries,
+  } = useQuery({
     queryKey: ["series", movie?.seriesId],
     queryFn: () => seriesService.getSeriesById(movie!.seriesId!),
     enabled: !local && Boolean(movie?.seriesId),
@@ -319,6 +324,10 @@ export function VideoPlayer({ movieId, local, onBack }: {
   // subscribe wall — whatever the title's access type says.
   const isGuest = !isAuthenticated && !isAuthLoading;
   const canWatch = !!local || (isAuthenticated && hasAccess);
+  // No answer about the series (yet): the episode may well be free, so nothing
+  // may ask this member for Premium.
+  const accessUnknown =
+    isAuthenticated && !canWatch && Boolean(movie?.seriesId) && parentSeries === undefined;
 
   const queryClient = useQueryClient();
   const {
@@ -1669,6 +1678,23 @@ export function VideoPlayer({ movieId, local, onBack }: {
 
   if (isLoading) return <PageLoader />;
 
+  // No answer (busy, no connection) is not "removed": only null says that.
+  if (movie === undefined || (accessUnknown && !isSeriesLoading)) {
+    return (
+      <section className="flex min-h-[clamp(560px,62.5vw,100vh)] items-center justify-center bg-ground px-gutter">
+        <LoadFailed
+          onRetry={() => void (movie ? refetchSeries() : refetchMovie())}
+          headingLevel="h1"
+          wayOut={
+            <Link href="/" className={buttonVariants({ variant: "tonal", size: "cta" })}>
+              {t.player.state.backHome}
+            </Link>
+          }
+        />
+      </section>
+    );
+  }
+
   if (!movie) {
     return (
       <section
@@ -1730,14 +1756,17 @@ export function VideoPlayer({ movieId, local, onBack }: {
         : streamError || playbackFailure !== null
           ? "error"
           : null
-    : isAuthLoading
+    : isAuthLoading || accessUnknown
       ? null
       : isGuest
         ? "guest"
         : "locked";
-  // A returning member's profile (or the stream link) is still on its way —
-  // or the stream is in hand but the ad decision is not yet (4 s at most).
-  const showSpinner = canWatch ? isStreamLoading || (playable && adStage === "deciding") : isAuthLoading;
+  // A returning member's profile (the series' access, or the stream link) is
+  // still on its way — or the stream is in hand but the ad decision is not
+  // yet (4 s at most).
+  const showSpinner = canWatch
+    ? isStreamLoading || (playable && adStage === "deciding")
+    : isAuthLoading || accessUnknown;
 
   /**
    * The corner picture may be seen right now: the tab in front, the player

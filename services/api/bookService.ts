@@ -1,3 +1,4 @@
+import { isGone } from "@/lib/is-gone";
 import { apiClient, API_ORIGIN, type RequestSignalOptions } from "./apiClient";
 import type { PaginatedResponse } from "@/types/api";
 import type {
@@ -41,11 +42,13 @@ export const bookService = {
     });
   },
 
+  /** null = the server says there is no such book. Busy or no connection throws. */
   async getBookById(id: string): Promise<BookDetail | null> {
     try {
       return await apiClient.get<BookDetail>(`/books/${id}`);
-    } catch {
-      return null;
+    } catch (error) {
+      if (isGone(error)) return null;
+      throw error;
     }
   },
 

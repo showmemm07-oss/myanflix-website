@@ -27,7 +27,7 @@ export function EmptyState({
   framed?: boolean;
   /** "danger" = the error look (red disc and icon). */
   tone?: "neutral" | "danger";
-  headingLevel?: "h2" | "h3";
+  headingLevel?: "h1" | "h2" | "h3";
   className?: string;
 }) {
   const Heading = headingLevel;

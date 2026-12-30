@@ -8,6 +8,7 @@ import { ListVideo, LogIn, Tv } from "lucide-react";
 import { DownloadButton } from "@/components/downloads/DownloadButton";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty/EmptyState";
+import { LoadFailed } from "@/components/empty/ErrorState";
 import { SubscribeDialog } from "@/components/dialogs/SubscribeDialog";
 import { ShareDialog } from "@/components/modals/ShareDialog";
 import { CommentsSection } from "@/components/comments/CommentsSection";
@@ -51,6 +52,7 @@ import {
   CastRow,
   DetailColumns,
   DetailsPanel,
+  TitleLoadFailed,
   TitleNotFound,
   TitleSkeleton,
   type CastPerson,
@@ -67,12 +69,17 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
   const shell = useSection(shellText);
   const mt = useSection(mediaTypeText);
   const titleId = useId();
-  const { data: series, isLoading } = useQuery({
+  const { data: series, isLoading, refetch } = useQuery({
     queryKey: ["series", id],
     queryFn: () => seriesService.getSeriesById(id),
     enabled: Boolean(id),
   });
-  const { data: episodes } = useQuery({
+  // Until the list is here nothing may say "no episodes" or count them as 0.
+  const {
+    data: episodes,
+    isLoading: isEpisodesLoading,
+    refetch: refetchEpisodes,
+  } = useQuery({
     queryKey: ["series", id, "episodes"],
     queryFn: () => seriesService.getEpisodes(id),
     enabled: Boolean(id),
@@ -162,6 +169,16 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
     );
   }
 
+  // No answer (busy, no connection) is not "removed": only null says that.
+  if (series === undefined) {
+    return (
+      <TitleLoadFailed
+        onRetry={() => void refetch()}
+        backHref={SERIES_HREF}
+        backLabel={t.seriesDetail.backToSeries}
+      />
+    );
+  }
   if (!series) {
     return (
       <TitleNotFound
@@ -256,7 +273,7 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
             </span>
           )}
           <span>{series.releaseYear}</span>
-          <span>{countLine}</span>
+          {episodes && <span>{countLine}</span>}
           {typeLabel && <span>{typeLabel}</span>}
           {series.language && <span>{series.language}</span>}
         </HeroMeta>
@@ -278,9 +295,10 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
         )}
 
         <div className="mt-6 flex flex-wrap gap-3">
-          {isAuthLoading ? (
-            // Auth is still settling: hold the slot so neither "Start
-            // watching" nor "Sign in" flashes before we know who is looking.
+          {isAuthLoading || (isEpisodesLoading && hasAccess && !isGuest) ? (
+            // Auth (or what there is to watch) is still settling: hold the
+            // slot so neither "Start watching" nor "Sign in" flashes before
+            // we know who is looking.
             <span aria-hidden className="mq-skeleton block h-[52px] w-40 rounded-[12px]" />
           ) : isGuest ? (
             <Link href={signInHref} className={buttonVariants({ variant: "play", size: "hero" })}>
@@ -311,12 +329,12 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
                 <PlayIcon />
                 {t.seriesDetail.startWatching}
               </Link>
-            ) : (
+            ) : episodes ? (
               <span className="inline-flex h-[52px] items-center gap-2.5 rounded-[12px] bg-tonal-faint px-[22px] text-base font-bold text-fg-muted">
                 <ListVideo aria-hidden className="size-5" strokeWidth={1.75} />
                 {t.seriesDetail.noEpisodesTitle}
               </span>
-            )
+            ) : null
           ) : (
             // The one subscribe surface for the whole show — individual episodes are never gated separately.
             <Button variant="gold" size="hero" className="px-6" aria-haspopup="dialog" onClick={() => setSubscribeOpen(true)}>
@@ -386,9 +404,11 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
                 <h2 id={`${titleId}-eps`} className="text-[clamp(24px,2.2vw,30px)] leading-[1.2] font-black tracking-[-0.02em] text-fg">
                   {t.seriesDetail.episodes}
                 </h2>
-                <p className="mt-1 text-sm leading-5 text-fg-faint tabular-nums">
-                  {selectedSeason !== undefined ? s.seasonEpisodes(selectedSeason, visibleEpisodes.length) : countLine}
-                </p>
+                {episodes && (
+                  <p className="mt-1 text-sm leading-5 text-fg-faint tabular-nums">
+                    {selectedSeason !== undefined ? s.seasonEpisodes(selectedSeason, visibleEpisodes.length) : countLine}
+                  </p>
+                )}
               </div>
               {/* One season at a time. Stacking every season made a long show
                   an endless scroll with no way to jump. */}
@@ -403,7 +423,15 @@ export default function SeriesDetailPage({ params }: { params: Promise<{ id: str
               )}
             </div>
 
-            {seasons.size === 0 ? (
+            {isEpisodesLoading ? (
+              <div aria-busy="true" className="mt-5 flex flex-col gap-2">
+                {Array.from({ length: 3 }, (_, i) => (
+                  <span key={i} aria-hidden className="mq-skeleton block h-[100px] rounded-[16px]" />
+                ))}
+              </div>
+            ) : !episodes ? (
+              <LoadFailed onRetry={() => void refetchEpisodes()} framed className="mt-5" />
+            ) : seasons.size === 0 ? (
               <EmptyState
                 icon={Tv}
                 title={t.seriesDetail.noEpisodesTitle}

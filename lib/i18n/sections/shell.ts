@@ -56,6 +56,8 @@ export const shellText = defineSection({
     slideOf: (title: string, index: number, total: number) => `${title}, ${index} of ${total}`,
     errorTitle: "Something went wrong",
     errorBody: "Check your connection and try again.",
+    loadFailedTitle: "We couldn't load this right now",
+    loadFailedBody: "MyanFlix is busy or your connection is weak. Please wait a moment and try again.",
   },
   mm: {
     lottery: "ထီ",
@@ -104,6 +106,9 @@ export const shellText = defineSection({
     slideOf: (title: string, index: number, total: number) => `${title}၊ ${total} ခုအနက် ${index}`,
     errorTitle: "တစ်ခုခု မှားယွင်းသွားပါသည်",
     errorBody: "အင်တာနက်ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ။",
+    loadFailedTitle: "ယခု ဖွင့်၍ မရသေးပါ",
+    loadFailedBody:
+      "MyanFlix တွင် အသုံးပြုသူ များနေခြင်း သို့မဟုတ် အင်တာနက်ချိတ်ဆက်မှု အားနည်းနေခြင်း ဖြစ်နိုင်ပါသည်။ ခဏစောင့်ပြီး ထပ်ကြိုးစားပါ။",
   },
 });
 

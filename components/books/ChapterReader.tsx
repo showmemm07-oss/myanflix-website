@@ -47,6 +47,8 @@ import { useAuth } from "@/lib/context/auth-context";
 import { useLanguage } from "@/lib/context/language-context";
 import { useSection } from "@/lib/i18n/sections/define";
 import { playText } from "@/lib/i18n/sections/play";
+import { shellText } from "@/lib/i18n/sections/shell";
+import { isGone } from "@/lib/is-gone";
 import { languageLabel } from "@/lib/books/languages";
 import {
   readingProgressKey,
@@ -102,6 +104,7 @@ export function ChapterReader({
   const { t } = useLanguage();
   const r = t.book.reader;
   const p = useSection(playText);
+  const shell = useSection(shellText);
   const { user, isLoading: authLoading } = useAuth();
   const queryClient = useQueryClient();
   const isAuthed = Boolean(user);
@@ -1033,7 +1036,7 @@ export function ChapterReader({
         {r.loadError}
       </p>
       <p className="mt-1.5 text-[15px] leading-[22px]" style={{ color: "var(--ink-faint)" }}>
-        {t.book.notFoundBody}
+        {isGone(error) ? t.book.notFoundBody : shell.loadFailedBody}
       </p>
       <button
         type="button"

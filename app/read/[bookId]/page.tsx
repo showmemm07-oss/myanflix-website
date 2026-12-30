@@ -10,6 +10,7 @@ import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty/EmptyState";
+import { LoadFailed } from "@/components/empty/ErrorState";
 import { BookGlyph } from "@/components/books/reader-icons";
 import { PageLoader } from "@/components/loading/Spinner";
 import { useLanguage } from "@/lib/context/language-context";
@@ -64,7 +65,7 @@ export default function ReadBookPage({
     return () => clearTimeout(timer);
   }, [expiresAt]);
   const searchParams = useSearchParams();
-  const { data: book, isLoading } = useBook(bookId);
+  const { data: book, isLoading, refetch } = useBook(bookId);
 
   const requestedEditionId = searchParams.get("edition");
 
@@ -84,10 +85,11 @@ export default function ReadBookPage({
   // Fetched here so the chapter can be resolved before either reader mounts;
   // both readers ask for the same list, and react-query hands them this very
   // cache entry rather than a second request.
-  const { data: chapters, isLoading: loadingChapters } = useBookChapters(
-    bookId,
-    edition?.id ?? null,
-  );
+  const {
+    data: chapters,
+    isLoading: loadingChapters,
+    refetch: refetchChapters,
+  } = useBookChapters(bookId, edition?.id ?? null);
 
   const requestedChapterId = searchParams.get("chapter");
 
@@ -136,6 +138,24 @@ export default function ReadBookPage({
     </main>;
   }
   if (isLoading || loadingChapters) return <PageLoader />;
+
+  // No answer (busy, no connection) is not "removed": only null says that. And
+  // without its chapter list the reader would call the book empty.
+  if (book === undefined || (edition && !chapters)) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-ground px-gutter py-24">
+        <LoadFailed
+          onRetry={() => void (book ? refetchChapters() : refetch())}
+          headingLevel="h1"
+          wayOut={
+            <Link href="/media/books" className={buttonVariants({ variant: "tonal", size: "cta" })}>
+              {t.book.backToLibrary}
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
 
   if (!book || !edition) {
     return (

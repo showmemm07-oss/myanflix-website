@@ -50,6 +50,7 @@ import {
   CastRow,
   DetailColumns,
   DetailsPanel,
+  TitleLoadFailed,
   TitleNotFound,
   TitleSkeleton,
   type CastPerson,
@@ -71,7 +72,7 @@ export default function MovieDetailPage({ params }: { params: Promise<{ id: stri
   const shell = useSection(shellText);
   const mt = useSection(mediaTypeText);
   const titleId = useId();
-  const { data: movie, isLoading } = useMovie(id);
+  const { data: movie, isLoading, refetch } = useMovie(id);
   const { data: similarMovies, isLoading: isSimilarLoading } = useSimilarMovies(id, { genre: movie?.genre });
   const { isInWatchlist, toggleWatchlist } = useLibrary();
   const { isSubscribed } = useSubscription();
@@ -83,7 +84,7 @@ export default function MovieDetailPage({ params }: { params: Promise<{ id: stri
   // An episode's access is always governed by its parent series' own
   // accessType, never its own — this page must never gate an episode on
   // anything but the series it belongs to.
-  const { data: parentSeries } = useQuery({
+  const { data: parentSeries, isLoading: isSeriesLoading } = useQuery({
     queryKey: ["series", movie?.seriesId],
     queryFn: () => seriesService.getSeriesById(movie!.seriesId!),
     enabled: Boolean(movie?.seriesId),
@@ -100,6 +101,16 @@ export default function MovieDetailPage({ params }: { params: Promise<{ id: stri
     );
   }
 
+  // No answer (busy, no connection) is not "removed": only null says that.
+  if (movie === undefined) {
+    return (
+      <TitleLoadFailed
+        onRetry={() => void refetch()}
+        backHref={MOVIES_HREF}
+        backLabel={t.movieDetail.backToMovies}
+      />
+    );
+  }
   if (!movie) {
     return (
       <TitleNotFound
@@ -114,6 +125,10 @@ export default function MovieDetailPage({ params }: { params: Promise<{ id: stri
 
   const accessType = movie.seriesId ? parentSeries?.accessType : movie.accessType;
   const hasAccess = accessType === "FREE" || isSubscribed;
+  // No answer about the series (yet): the episode may well be free, so this
+  // page must not ask for Premium. Its Play leads to the player, which asks
+  // for the series again and then decides.
+  const accessUnknown = Boolean(movie.seriesId) && parentSeries === undefined && !isSubscribed;
   // A guest can read the page but never watch — the CTA becomes "Sign in"
   // whatever the access type, and the subscribe dialog (whose own queries
   // need a session) never opens. Settled auth only, so a returning member's
@@ -262,16 +277,16 @@ export default function MovieDetailPage({ params }: { params: Promise<{ id: stri
         )}
 
         <div className="mt-6 flex flex-wrap gap-3">
-          {isAuthLoading ? (
-            // Auth is still settling: hold the slot so neither "Play" nor
-            // "Sign in" flashes before we know who is looking.
+          {isAuthLoading || (accessUnknown && isSeriesLoading && !isGuest) ? (
+            // Auth (or the series' access) is still settling: hold the slot so
+            // neither "Play", "Sign in" nor "Subscribe" flashes before we know.
             <span aria-hidden className="mq-skeleton block h-[52px] w-40 rounded-[12px]" />
           ) : isGuest ? (
             <Link href={loginHref(`/movie/${movie.id}`)} className={buttonVariants({ variant: "play", size: "hero" })}>
               <LogIn aria-hidden strokeWidth={1.75} />
               {t.movieDetail.signInToWatch}
             </Link>
-          ) : hasAccess ? (
+          ) : hasAccess || accessUnknown ? (
             <Link
               href={playHref}
               aria-label={resuming && progress ? shell.resume(movie.title, progress.progressPercent) : s.playTitle(movie.title)}

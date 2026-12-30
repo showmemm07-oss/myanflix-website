@@ -1,3 +1,4 @@
+import { isGone } from "@/lib/is-gone";
 import { apiClient, toCsvParams, type RequestSignalOptions } from "./apiClient";
 import type { PaginatedResponse } from "@/types/api";
 import type { Movie, MovieFacets, MovieQuery } from "@/types/movie";
@@ -102,12 +103,14 @@ export const movieService = {
     return apiClient.get<MovieFacets>("/movies/facets", options);
   },
 
+  /** null = the server says there is no such movie. Busy or no connection throws. */
   async getMovieById(id: string): Promise<Movie | null> {
     try {
       const movie = await apiClient.get<BackendMovie>(`/movies/${id}`);
       return mapMovie(movie);
-    } catch {
-      return null;
+    } catch (error) {
+      if (isGone(error)) return null;
+      throw error;
     }
   },
 

@@ -11,12 +11,14 @@ export type SavedTitle = (Movie | Series) & { entry: string; kind: "movie" | "se
 
 /** Folds the per-title results into the list (module-level, so it is stable and memoised by React Query). */
 function combineTitles(results: UseQueryResult<SavedTitle | null>[]) {
+  const titles = results
+    .map((result) => result.data)
+    .filter((title): title is SavedTitle => title != null);
   return {
-    titles: results
-      .map((result) => result.data)
-      .filter((title): title is SavedTitle => title != null),
+    titles,
     isLoading: results.some((result) => result.isLoading),
-    isError: results.some((result) => result.isError),
+    // One title that did not load must not hide the ones that did.
+    isError: titles.length === 0 && results.some((result) => result.isError),
   };
 }
 

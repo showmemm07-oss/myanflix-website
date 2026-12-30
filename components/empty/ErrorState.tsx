@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { Button } from "@/components/ui/button";
 import { CloudOffIcon } from "@/components/system/icons";
 import { useLanguage } from "@/lib/context/language-context";
@@ -22,13 +24,18 @@ export function ErrorState({
   title,
   description,
   onRetry,
+  wayOut,
   framed = false,
+  headingLevel,
   className,
 }: {
   title?: string;
   description?: string;
   onRetry?: () => void;
+  /** Stands beside Retry: the link out of a full screen without the site's menu. */
+  wayOut?: ReactNode;
   framed?: boolean;
+  headingLevel?: "h1" | "h2" | "h3";
   className?: string;
 }) {
   const { t } = useLanguage();
@@ -39,16 +46,36 @@ export function ErrorState({
         icon={CloudOffIcon}
         tone="danger"
         framed={framed}
+        headingLevel={headingLevel}
         title={title ?? s.errorTitle}
         description={description}
         action={
           onRetry && (
-            <Button variant="play" size="cta" className="px-7" onClick={onRetry}>
-              {t.common.retry}
-            </Button>
+            <>
+              <Button variant="play" size="cta" className="px-7" onClick={onRetry}>
+                {t.common.retry}
+              </Button>
+              {wayOut}
+            </>
           )
         }
       />
     </div>
   );
+}
+
+/**
+ * The error state of something that is most likely there but did not load:
+ * MyanFlix is busy or out of reach. What a page shows instead of "not found"
+ * unless the server really said so (lib/is-gone.ts).
+ */
+export function LoadFailed(props: {
+  onRetry: () => void;
+  wayOut?: ReactNode;
+  framed?: boolean;
+  headingLevel?: "h1" | "h2" | "h3";
+  className?: string;
+}) {
+  const s = useSection(shellText);
+  return <ErrorState title={s.loadFailedTitle} description={s.loadFailedBody} {...props} />;
 }

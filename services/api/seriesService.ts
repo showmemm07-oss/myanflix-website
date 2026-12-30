@@ -1,3 +1,4 @@
+import { isGone } from "@/lib/is-gone";
 import { apiClient, toCsvParams, type RequestSignalOptions } from "./apiClient";
 import { mapMovie, type BackendMovie } from "./movieService";
 import type { PaginatedResponse } from "@/types/api";
@@ -35,14 +36,16 @@ export const seriesService = {
     return apiClient.get<SeriesFacets>("/series/facets", options);
   },
 
+  /** null = the server says there is no such series. Busy or no connection throws. */
   async getSeriesById(id: string): Promise<Series | null> {
     try {
       const series = await apiClient.get<Series>(`/series/${id}`);
       // The API always sends the cast now, but a response cached before it
       // existed would not — default rather than crash the detail page.
       return { ...series, actors: series.actors ?? [] };
-    } catch {
-      return null;
+    } catch (error) {
+      if (isGone(error)) return null;
+      throw error;
     }
   },
 

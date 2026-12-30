@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { buttonVariants } from "@/components/ui/button";
 import { PersonDisc } from "@/components/cards";
+import { LoadFailed } from "@/components/empty/ErrorState";
 import { CrownIcon, Row } from "@/components/system";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/context/language-context";
@@ -172,6 +173,30 @@ export function TitleNotFound({
         {backLabel}
       </Link>
     </section>
+  );
+}
+
+/** The same screen for a title that did not load, though it may well be there: a red disc, "Retry" and the way back. */
+export function TitleLoadFailed({
+  onRetry,
+  backHref,
+  backLabel,
+}: {
+  onRetry: () => void;
+  backHref: string;
+  backLabel: string;
+}) {
+  return (
+    <LoadFailed
+      onRetry={onRetry}
+      headingLevel="h1"
+      className="px-gutter pt-[clamp(24px,6vw,84px)]"
+      wayOut={
+        <Link href={backHref} className={buttonVariants({ variant: "tonal", size: "cta" })}>
+          {backLabel}
+        </Link>
+      }
+    />
   );
 }
 
